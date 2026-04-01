@@ -30,8 +30,6 @@ on:
       e2e_image:
         value: ${{ jobs.build.outputs.e2e_image }}
     secrets:
-      EURO_OFFICE_MIRROR_TOKEN:
-        required: false
       NEXTCLOUD_USER:
         required: false
       NEXTCLOUD_PASS:
@@ -149,9 +147,7 @@ jobs:
         with:
           path: .
           submodules: recursive
-          # The submodules are public; the mirror token is only needed in
-          # private copies of this repo. Fork PRs get no secrets.
-          token: ${{ secrets.EURO_OFFICE_MIRROR_TOKEN || github.token }}
+          token: ${{ github.token }}
           # Keep the token out of .git/config; later steps do not need it.
           persist-credentials: false
 
@@ -160,7 +156,7 @@ jobs:
         with:
           repository: Euro-Office/nextcloud-office-brand
           path: build/brands/nextcloud-office-brand
-          token: ${{ secrets.EURO_OFFICE_MIRROR_TOKEN || github.token }}
+          token: ${{ github.token }}
           persist-credentials: false
 
       - name: Align submodules to requested branches

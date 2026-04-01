@@ -40,7 +40,6 @@ jobs:
     with:
       full: true
     secrets:
-      EURO_OFFICE_MIRROR_TOKEN: ${{ secrets.EURO_OFFICE_MIRROR_TOKEN }}
       NEXTCLOUD_USER: ${{ secrets.NEXTCLOUD_USER }}
       NEXTCLOUD_PASS: ${{ secrets.NEXTCLOUD_PASS }}
       NEXTCLOUD_RELEASES_USER: ${{ secrets.NEXTCLOUD_RELEASES_USER }}
