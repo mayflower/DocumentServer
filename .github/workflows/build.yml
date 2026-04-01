@@ -42,7 +42,7 @@ on:
         required: false
 
 env:
-  REGISTRY: ghcr.io/euro-office
+  REGISTRY: ghcr.io/mayflower
   CACHE_IMAGE_NAME: documentserver-build-cache
   BUILD_NUMBER: dev.1
   BUILD_ROOT: /package
@@ -126,7 +126,7 @@ jobs:
       nightly: ${{ inputs.nightly }}
 
   build:
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    runs-on: mayflower-k8s-runners
     needs: [scope, wait-for-core]
     outputs:
       # Identical in every matrix leg (depends on the ref only), so it does

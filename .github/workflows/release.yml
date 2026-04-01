@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  REGISTRY: ghcr.io/euro-office
+  REGISTRY: ghcr.io/mayflower
   IMAGE_NAME: documentserver
   CLUSTER_IMG_DOCS: cluster-docs
   CLUSTER_IMG_EXAMPLE: cluster-example
@@ -79,7 +79,7 @@ jobs:
   # the sanitised tag, plus :latest for the latest stable tag only.
   # ─────────────────────────────────────────────────────────────
   publish-euro-office-images:
-    runs-on: ubuntu-latest
+    runs-on: mayflower-k8s-runners
     needs: [build, release-info]
     permissions:
       contents: read

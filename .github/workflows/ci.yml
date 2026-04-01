@@ -49,7 +49,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  REGISTRY: ghcr.io/euro-office
+  REGISTRY: ghcr.io/mayflower
   IMAGE_NAME: documentserver
   CLUSTER_IMG_DOCS: cluster-docs
   CLUSTER_IMG_EXAMPLE: cluster-example
@@ -175,7 +175,7 @@ jobs:
   # upgrade check. A failed nightly keeps the previous multi-arch tags; the
   # nightly-<arch> and latest-dev-<arch> tags are pushed by the build itself.
   publish-nightly-images:
-    runs-on: ubuntu-latest
+    runs-on: mayflower-k8s-runners
     needs: [plan, build, e2e, upgrade]
     if: |
       !cancelled() &&
