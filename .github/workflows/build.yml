@@ -124,7 +124,7 @@ jobs:
       nightly: ${{ inputs.nightly }}
 
   build:
-    runs-on: mayflower-k8s-runners
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'mayflower-k8s-runners' }}
     needs: [scope, wait-for-core]
     outputs:
       # Identical in every matrix leg (depends on the ref only), so it does
