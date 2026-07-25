@@ -40,7 +40,7 @@ on:
         type: boolean
 
 # Serialise runs per ref so a re-pushed PR cancels its in-flight run instead of
-# racing the previous one on the single self-hosted e2e runner (shared host
+# racing the previous one on the e2e runner (shared host
 # port + container name). Cross-PR collisions are still possible if two PRs run
 # at once; the e2e job assumes a single runner. Pushes to main queue instead,
 # so a quick follow-up merge cannot cancel a build before it refreshes the cache.
@@ -242,7 +242,7 @@ jobs:
   # :latest to the image under test by then, so there would be nothing to
   # upgrade from. PR and main builds are where :latest is genuinely the previous release.
   upgrade:
-    runs-on: self-hosted
+    runs-on: mayflower-k8s-runners
     needs: build
     if: |
       !cancelled() &&

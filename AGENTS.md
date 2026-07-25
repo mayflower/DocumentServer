@@ -124,7 +124,8 @@ The Mayflower fork builds unbranded images in `ghcr.io/mayflower`. CI and
 release callers use `.github/workflows/build.yml`, which checks out public
 submodules per build job with `github.token`. Full builds cover amd64 on
 `mayflower-k8s-runners` and arm64 on `ubuntu-24.04-arm`; ordinary PRs build
-only the amd64 standalone image. Nextcloud branding and publishing are disabled.
+only the amd64 standalone image. E2E and upgrade checks run on
+`mayflower-k8s-runners`. Nextcloud branding and publishing are disabled.
 
 ## Commits
 

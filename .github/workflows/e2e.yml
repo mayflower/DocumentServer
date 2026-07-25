@@ -15,12 +15,12 @@ on:
         type: string
 
 env:
-  REGISTRY: ghcr.io/euro-office
+  REGISTRY: ghcr.io/mayflower
   IMAGE_NAME: documentserver
 
 jobs:
   e2e:
-    runs-on: self-hosted
+    runs-on: mayflower-k8s-runners
     permissions:
       contents: read
       packages: read
