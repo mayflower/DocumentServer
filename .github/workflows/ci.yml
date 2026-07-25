@@ -55,16 +55,11 @@ env:
   CLUSTER_IMG_EXAMPLE: cluster-example
   CLUSTER_IMG_UTILS: cluster-utils
   CACHE_IMAGE_NAME: documentserver-build-cache
-  # Branded image names (nextcloud-office)
-  NEXTCLOUD_IMAGE_NAME: nextcloud-office-documentserver
-  NEXTCLOUD_CLUSTER_IMG_DOCS: nextcloud-office-cluster-docs
-  NEXTCLOUD_CLUSTER_IMG_EXAMPLE: nextcloud-office-cluster-example
-  NEXTCLOUD_CLUSTER_IMG_UTILS: nextcloud-office-cluster-utils
 
 jobs:
   # Pull requests build only what e2e and upgrade test: the amd64
   # euro-office standalone image. release/* and renovate/* PRs (Renovate
-  # auto-merges) and PRs labelled full-build get every arch, brand and
+  # auto-merges) and PRs labelled full-build get every arch and
   # target, like main and tags.
   # The label is read from the API, so adding it takes effect on the
   # next push or "Re-run all jobs".
@@ -209,24 +204,19 @@ jobs:
               "${repo}:${tag}-arm64"
           }
 
-          # documentserver and nextcloud-office-documentserver also get
+          # documentserver also gets
           # :latest-dev via the develop target; the cluster images do not.
           REPOS=(
             "${REGISTRY}/${{ env.IMAGE_NAME }}"
             "${REGISTRY}/${{ env.CLUSTER_IMG_DOCS }}"
             "${REGISTRY}/${{ env.CLUSTER_IMG_EXAMPLE }}"
             "${REGISTRY}/${{ env.CLUSTER_IMG_UTILS }}"
-            #"${REGISTRY}/${{ env.NEXTCLOUD_IMAGE_NAME }}"
-            #"${REGISTRY}/${{ env.NEXTCLOUD_CLUSTER_IMG_DOCS }}"
-            #"${REGISTRY}/${{ env.NEXTCLOUD_CLUSTER_IMG_EXAMPLE }}"
-            #"${REGISTRY}/${{ env.NEXTCLOUD_CLUSTER_IMG_UTILS }}"
           )
 
           for repo in "${REPOS[@]}"; do
             create_manifest "$repo" "nightly"
           done
           create_manifest "${REGISTRY}/${{ env.IMAGE_NAME }}" "latest-dev"
-          #create_manifest "${REGISTRY}/${{ env.NEXTCLOUD_IMAGE_NAME }}" "latest-dev"
 
   e2e:
     needs: build

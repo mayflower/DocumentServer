@@ -1,6 +1,6 @@
 name: Build
 
-# Builds the Docker images and packages per arch × brand. Called by ci.yml
+# Builds the Docker images and packages per arch. Called by ci.yml
 # (pull requests, main, manual runs) and release.yml (tags). Which targets
 # are pushed, and under which tags, follows the caller's event and ref.
 
@@ -10,7 +10,7 @@ on:
   workflow_call:
     inputs:
       full:
-        description: 'Build every arch, brand and target; otherwise only the amd64 euro-office standalone image'
+        description: 'Build every arch and target; otherwise only the amd64 standalone image'
         required: true
         type: boolean
       nightly:
@@ -34,17 +34,16 @@ on:
         required: false
       NEXTCLOUD_PASS:
         required: false
-      NEXTCLOUD_RELEASES_USER:
-        required: false
-      NEXTCLOUD_RELEASES_TOKEN:
-        required: false
 
 env:
   REGISTRY: ghcr.io/mayflower
+  IMAGE_NAME: documentserver
+  CLUSTER_IMG_DOCS: cluster-docs
+  CLUSTER_IMG_EXAMPLE: cluster-example
+  CLUSTER_IMG_UTILS: cluster-utils
   CACHE_IMAGE_NAME: documentserver-build-cache
   BUILD_NUMBER: dev.1
   BUILD_ROOT: /package
-  NEXTCLOUD_RELEASES_IMAGE: ghcr.io/nextcloud-releases/office-documentserver
 
 jobs:
   scope:
@@ -59,42 +58,17 @@ jobs:
         id: scope
         env:
           FULL: ${{ inputs.full }}
-          BRANDS: |
-            [
-              {
-                "name": "euro-office",
-                "image_name": "documentserver",
-                "cluster_docs": "cluster-docs",
-                "cluster_example": "cluster-example",
-                "cluster_utils": "cluster-utils",
-                "extra_bake_files": "",
-                "extra_targets": "",
-                "cache_prefix": ""
-              },
-              {
-                "name": "nextcloud-office",
-                "image_name": "nextcloud-office-documentserver",
-                "cluster_docs": "nextcloud-office-cluster-docs",
-                "cluster_example": "nextcloud-office-cluster-example",
-                "cluster_utils": "nextcloud-office-cluster-utils",
-                "extra_bake_files": "./brands/nextcloud-office-brand/brand-server.hcl",
-                "extra_targets": "brand-icons,",
-                "cache_prefix": "nextcloud-office-"
-              }
-            ]
         run: |
           set -euo pipefail
           if [[ "$FULL" == "true" ]]; then
             arch='["amd64","arm64"]'
-            brands="$BRANDS"
             targets=packages,standalone,develop,cluster-utils,cluster-example,cluster-docs
           else
             echo "::notice::e2e-only build (amd64, euro-office, standalone). Add the full-build label and re-run for the full matrix."
             arch='["amd64"]'
-            brands=$(jq '[.[] | select(.name == "euro-office")]' <<<"$BRANDS")
             targets=standalone
           fi
-          echo "matrix=$(jq -nc --argjson arch "$arch" --argjson brand "$brands" '{arch: $arch, brand: $brand}')" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -nc --argjson arch "$arch" '{arch: $arch}')" >> "$GITHUB_OUTPUT"
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
           echo "core_packages=$(jq -r 'map("linux-\(.)/server") + ["wasm/engine"] | join(" ")' <<<"$arch")" >> "$GITHUB_OUTPUT"
 
@@ -102,7 +76,7 @@ jobs:
   # BUILD
   #
   # Single job that builds the target graph in one bake invocation
-  # per arch × brand (scope chosen by the caller). Because develop depends
+  # per arch (scope chosen by the caller). Because develop depends
   # on docker which depends on packages, bake resolves the shared
   # graph and never rebuilds a layer twice.
   #
@@ -110,8 +84,7 @@ jobs:
   #   docker   → pushed for the submodule bump PR (:nightly) and git tags (:latest)
   #   develop  → pushed for the submodule bump PR only (:latest-dev)
   #   packages → never pushed; exported to local filesystem for release upload
-  #              (euro-office → GitHub Release, nextcloud-office → artifact for
-  #              the publish-nextcloud-* jobs)
+  #              (attached to the GitHub Release)
   # ─────────────────────────────────────────────────────────────
   # Without a package of the pinned core yet, wait for core's CI instead of building core
   wait-for-core:
@@ -148,15 +121,7 @@ jobs:
           path: .
           submodules: recursive
           token: ${{ github.token }}
-          # Keep the token out of .git/config; later steps do not need it.
-          persist-credentials: false
-
-      - name: Checkout nextcloud-office-brand repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Euro-Office/nextcloud-office-brand
-          path: build/brands/nextcloud-office-brand
-          token: ${{ github.token }}
+          # Later steps do not need checkout credentials.
           persist-credentials: false
 
       - name: Align submodules to requested branches
@@ -203,7 +168,6 @@ jobs:
         env:
           NO_CACHE_INPUT: ${{ github.event.inputs.no_cache }}
           ARCH: ${{ matrix.arch }}
-          BRAND: ${{ matrix.brand.name }}
         run: |
           REF_NAME=$(echo "$GITHUB_REF_NAME" | tr '/+' '--')
           echo "ref_name=${REF_NAME}" >> $GITHUB_OUTPUT
@@ -262,24 +226,14 @@ jobs:
             echo "develop_push=false" >> $GITHUB_OUTPUT
           fi
 
-          # nextcloud-office images must not be pushed to ghcr.io/euro-office;
-          # on tags its standalone image goes to ghcr.io/nextcloud-releases
-          # instead (see nc_publish). Override the
-          # flags for that brand (last write to $GITHUB_OUTPUT wins).
-          if [[ "$BRAND" == "nextcloud-office" ]]; then
-            echo "images_push=false"  >> $GITHUB_OUTPUT
-            echo "develop_push=false" >> $GITHUB_OUTPUT
-          fi
-
           # e2e image: builds that don't push the release tags push the amd64
-          # euro-office standalone image under a throwaway tag that the e2e
+          # standalone image under a throwaway tag that the e2e
           # job pulls: pr-<n> for pull requests (a cleanup workflow deletes it
           # when the PR closes), <branch> for main and manual dispatches.
-          # Layer dedup keeps the transfer small. Other arches/brands stay
+          # Layer dedup keeps the transfer small. Other arches stay
           # cacheonly. The nightly build tests its pushed nightly-amd64.
           if [[ "$IS_TAG" != "true" && "$IS_NIGHTLY" != "true" \
                 && "$IS_FORK" != "true" \
-                && "$BRAND" == "euro-office" \
                 && "$ARCH" == "amd64" ]]; then
             echo "export_image=true" >> $GITHUB_OUTPUT
           else
@@ -303,15 +257,6 @@ jobs:
             echo "is_stable=true"  >> "$GITHUB_OUTPUT"
           else
             echo "is_stable=false" >> "$GITHUB_OUTPUT"
-          fi
-
-          # nextcloud-office release image: on tags the standalone image is
-          # exported as an OCI archive and pushed to ghcr.io/nextcloud-releases
-          # by a later step, with its own credential (see there).
-          if [[ "$IS_TAG" == "true" && "$BRAND" == "nextcloud-office" ]]; then
-            echo "nc_publish=true"  >> "$GITHUB_OUTPUT"
-          else
-            echo "nc_publish=false" >> "$GITHUB_OUTPUT"
           fi
 
           # Parse PRODUCT_VERSION / BUILD_NUMBER from the git tag.
@@ -374,9 +319,9 @@ jobs:
         with:
           path: ccache
           # A new key per run: an exact hit would save nothing
-          key: ccache-core-${{ matrix.brand.name }}-${{ matrix.arch }}-${{ github.run_id }}
+          key: ccache-core-${{ matrix.arch }}-${{ github.run_id }}
           restore-keys: |
-            ccache-core-${{ matrix.brand.name }}-${{ matrix.arch }}-
+            ccache-core-${{ matrix.arch }}-
             ccache-core-
 
       - name: Inject ccache into BuildKit
@@ -397,9 +342,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning]
         with:
           path: wasm-ccache
-          key: ccache-wasm-${{ matrix.brand.name }}-${{ matrix.arch }}-${{ github.run_id }}
+          key: ccache-wasm-${{ matrix.arch }}-${{ github.run_id }}
           restore-keys: |
-            ccache-wasm-${{ matrix.brand.name }}-${{ matrix.arch }}-
+            ccache-wasm-${{ matrix.arch }}-
             ccache-wasm-
 
       - name: Inject wasm ccache into BuildKit
@@ -417,14 +362,8 @@ jobs:
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         with:
           source: ./build
-          # For nextcloud-office, brand-server.hcl is appended; empty lines are
-          # filtered by bake-action so euro-office sees only the base file.
-          files: |
-            ./docker-bake.hcl
-            ${{ matrix.brand.extra_bake_files }}
-          # extra_targets is either "" (euro-office) or "brand-icons," so the
-          # comma-joined target list resolves correctly for both.
-          targets: ${{ matrix.brand.extra_targets }}${{ needs.scope.outputs.targets }}
+          files: ./docker-bake.hcl
+          targets: ${{ needs.scope.outputs.targets }}
           # push=false here; per-target pushing is controlled via tags below.
           # Targets with empty tags= are not pushed regardless of this flag.
           push: false
@@ -442,62 +381,62 @@ jobs:
           set: |
             *.context=..
             core.args.CORE_CCACHE=1
-            core.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}core-buildcache-${{ matrix.arch }}
-            core.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-${{ matrix.brand.cache_prefix }}core-buildcache-${{ matrix.arch }}
-            core.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}core-buildcache-${{ matrix.arch }},mode=max
+            core.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-core-buildcache-${{ matrix.arch }}
+            core.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-core-buildcache-${{ matrix.arch }}
+            core.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-core-buildcache-${{ matrix.arch }},mode=max
             core.tags=
-            core-wasm.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}core-wasm-buildcache-${{ matrix.arch }}
-            core-wasm.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-${{ matrix.brand.cache_prefix }}core-wasm-buildcache-${{ matrix.arch }}
-            core-wasm.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}core-wasm-buildcache-${{ matrix.arch }},mode=max
+            core-wasm.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-core-wasm-buildcache-${{ matrix.arch }}
+            core-wasm.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-core-wasm-buildcache-${{ matrix.arch }}
+            core-wasm.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-core-wasm-buildcache-${{ matrix.arch }},mode=max
             core-wasm.tags=
-            sdkjs.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}sdkjs-buildcache-${{ matrix.arch }}
-            sdkjs.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-${{ matrix.brand.cache_prefix }}sdkjs-buildcache-${{ matrix.arch }}
-            sdkjs.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}sdkjs-buildcache-${{ matrix.arch }},mode=max
+            sdkjs.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-sdkjs-buildcache-${{ matrix.arch }}
+            sdkjs.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-sdkjs-buildcache-${{ matrix.arch }}
+            sdkjs.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-sdkjs-buildcache-${{ matrix.arch }},mode=max
             sdkjs.tags=
-            web-apps.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}web-apps-buildcache-${{ matrix.arch }}
-            web-apps.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-${{ matrix.brand.cache_prefix }}web-apps-buildcache-${{ matrix.arch }}
-            web-apps.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}web-apps-buildcache-${{ matrix.arch }},mode=max
+            web-apps.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-web-apps-buildcache-${{ matrix.arch }}
+            web-apps.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-web-apps-buildcache-${{ matrix.arch }}
+            web-apps.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-web-apps-buildcache-${{ matrix.arch }},mode=max
             web-apps.tags=
-            server.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}server-buildcache-${{ matrix.arch }}
-            server.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-${{ matrix.brand.cache_prefix }}server-buildcache-${{ matrix.arch }}
-            server.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}server-buildcache-${{ matrix.arch }},mode=max
+            server.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-server-buildcache-${{ matrix.arch }}
+            server.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-server-buildcache-${{ matrix.arch }}
+            server.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-server-buildcache-${{ matrix.arch }},mode=max
             server.tags=
-            example.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}example-buildcache-${{ matrix.arch }}
-            example.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-${{ matrix.brand.cache_prefix }}example-buildcache-${{ matrix.arch }}
-            example.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}example-buildcache-${{ matrix.arch }},mode=max
+            example.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-example-buildcache-${{ matrix.arch }}
+            example.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-example-buildcache-${{ matrix.arch }}
+            example.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-example-buildcache-${{ matrix.arch }},mode=max
             example.tags=
-            bundle.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}bundle-buildcache-${{ matrix.arch }}
-            bundle.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-${{ matrix.brand.cache_prefix }}bundle-buildcache-${{ matrix.arch }}
-            bundle.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}bundle-buildcache-${{ matrix.arch }},mode=max
+            bundle.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-bundle-buildcache-${{ matrix.arch }}
+            bundle.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-bundle-buildcache-${{ matrix.arch }}
+            bundle.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-bundle-buildcache-${{ matrix.arch }},mode=max
             bundle.tags=
-            packages.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}packages-buildcache-${{ matrix.arch }}
-            packages.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-${{ matrix.brand.cache_prefix }}packages-buildcache-${{ matrix.arch }}
-            packages.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}packages-buildcache-${{ matrix.arch }},mode=max
+            packages.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-packages-buildcache-${{ matrix.arch }}
+            packages.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-packages-buildcache-${{ matrix.arch }}
+            packages.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-packages-buildcache-${{ matrix.arch }},mode=max
             packages.tags=
-            cluster-docs.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}cluster-docs-buildcache-${{ matrix.arch }}
-            cluster-docs.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-${{ matrix.brand.cache_prefix }}cluster-docs-buildcache-${{ matrix.arch }}
-            cluster-docs.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}cluster-docs-buildcache-${{ matrix.arch }},mode=max
-            cluster-docs.tags=${{ steps.meta.outputs.images_push == 'true' && format('{0}/{1}:{2}', env.REGISTRY, matrix.brand.cluster_docs, steps.meta.outputs.images_tag) || '' }}
+            cluster-docs.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-cluster-docs-buildcache-${{ matrix.arch }}
+            cluster-docs.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-cluster-docs-buildcache-${{ matrix.arch }}
+            cluster-docs.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-cluster-docs-buildcache-${{ matrix.arch }},mode=max
+            cluster-docs.tags=${{ steps.meta.outputs.images_push == 'true' && format('{0}/{1}:{2}', env.REGISTRY, env.CLUSTER_IMG_DOCS, steps.meta.outputs.images_tag) || '' }}
             cluster-docs.output=${{ steps.meta.outputs.images_push == 'true' && 'type=registry' || 'type=cacheonly' }}
-            cluster-example.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}cluster-example-buildcache-${{ matrix.arch }}
-            cluster-example.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-${{ matrix.brand.cache_prefix }}cluster-example-buildcache-${{ matrix.arch }}
-            cluster-example.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}cluster-example-buildcache-${{ matrix.arch }},mode=max
-            cluster-example.tags=${{ steps.meta.outputs.images_push == 'true' && format('{0}/{1}:{2}', env.REGISTRY, matrix.brand.cluster_example, steps.meta.outputs.images_tag) || '' }}
+            cluster-example.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-cluster-example-buildcache-${{ matrix.arch }}
+            cluster-example.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-cluster-example-buildcache-${{ matrix.arch }}
+            cluster-example.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-cluster-example-buildcache-${{ matrix.arch }},mode=max
+            cluster-example.tags=${{ steps.meta.outputs.images_push == 'true' && format('{0}/{1}:{2}', env.REGISTRY, env.CLUSTER_IMG_EXAMPLE, steps.meta.outputs.images_tag) || '' }}
             cluster-example.output=${{ steps.meta.outputs.images_push == 'true' && 'type=registry' || 'type=cacheonly' }}
-            cluster-utils.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}cluster-utils-buildcache-${{ matrix.arch }}
-            cluster-utils.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-${{ matrix.brand.cache_prefix }}cluster-utils-buildcache-${{ matrix.arch }}
-            cluster-utils.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}cluster-utils-buildcache-${{ matrix.arch }},mode=max
-            cluster-utils.tags=${{ steps.meta.outputs.images_push == 'true' && format('{0}/{1}:{2}', env.REGISTRY, matrix.brand.cluster_utils, steps.meta.outputs.images_tag) || '' }}
+            cluster-utils.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-cluster-utils-buildcache-${{ matrix.arch }}
+            cluster-utils.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-cluster-utils-buildcache-${{ matrix.arch }}
+            cluster-utils.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-cluster-utils-buildcache-${{ matrix.arch }},mode=max
+            cluster-utils.tags=${{ steps.meta.outputs.images_push == 'true' && format('{0}/{1}:{2}', env.REGISTRY, env.CLUSTER_IMG_UTILS, steps.meta.outputs.images_tag) || '' }}
             cluster-utils.output=${{ steps.meta.outputs.images_push == 'true' && 'type=registry' || 'type=cacheonly' }}
-            standalone.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}standalone-buildcache-${{ matrix.arch }}
-            standalone.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-${{ matrix.brand.cache_prefix }}standalone-buildcache-${{ matrix.arch }}
-            standalone.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}standalone-buildcache-${{ matrix.arch }},mode=max
-            standalone.tags=${{ steps.meta.outputs.images_push == 'true' && format('{0}/{1}:{2}', env.REGISTRY, matrix.brand.image_name, steps.meta.outputs.images_tag) || (steps.meta.outputs.export_image == 'true' && steps.meta.outputs.e2e_image || '') }}
-            standalone.output=${{ steps.meta.outputs.nc_publish == 'true' && format('type=oci,dest={0}/nc-standalone.oci.tar', runner.temp) || ((steps.meta.outputs.images_push == 'true' || steps.meta.outputs.export_image == 'true') && 'type=registry' || 'type=cacheonly') }}
-            develop.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}develop-buildcache-${{ matrix.arch }}
-            develop.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-${{ matrix.brand.cache_prefix }}develop-buildcache-${{ matrix.arch }}
-            develop.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-${{ matrix.brand.cache_prefix }}develop-buildcache-${{ matrix.arch }},mode=max
-            develop.tags=${{ steps.meta.outputs.develop_push == 'true' && format('{0}/{1}:latest-dev-{2}', env.REGISTRY, matrix.brand.image_name, matrix.arch) || '' }}
+            standalone.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-standalone-buildcache-${{ matrix.arch }}
+            standalone.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-standalone-buildcache-${{ matrix.arch }}
+            standalone.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-standalone-buildcache-${{ matrix.arch }},mode=max
+            standalone.tags=${{ steps.meta.outputs.images_push == 'true' && format('{0}/{1}:{2}', env.REGISTRY, env.IMAGE_NAME, steps.meta.outputs.images_tag) || (steps.meta.outputs.export_image == 'true' && steps.meta.outputs.e2e_image || '') }}
+            standalone.output=${{ (steps.meta.outputs.images_push == 'true' || steps.meta.outputs.export_image == 'true') && 'type=registry' || 'type=cacheonly' }}
+            develop.cache-from=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-develop-buildcache-${{ matrix.arch }}
+            develop.cache-from+=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_fallback }}-develop-buildcache-${{ matrix.arch }}
+            develop.cache-to=type=registry,ref=${{ env.REGISTRY }}/${{ env.CACHE_IMAGE_NAME }}:${{ steps.meta.outputs.cache_ref }}-develop-buildcache-${{ matrix.arch }},mode=max
+            develop.tags=${{ steps.meta.outputs.develop_push == 'true' && format('{0}/{1}:latest-dev-{2}', env.REGISTRY, env.IMAGE_NAME, matrix.arch) || '' }}
             develop.output=${{ steps.meta.outputs.develop_push == 'true' && 'type=registry' || 'type=cacheonly' }}
             ${{ steps.meta.outputs.is_fork == 'true' && '*.cache-to=' || '' }}
         env:
@@ -512,51 +451,10 @@ jobs:
           CORE_WASM_PREBUILT: ${{ steps.core.outputs.wasm }}
           NUGET_CACHE: local
 
-      # Pushed with skopeo and a private authfile rather than docker login:
-      # the docker credential store holds one login per host, and ghcr.io is
-      # already logged in as GITHUB_TOKEN for the euro-office build cache.
-      # continue-on-error: a failed push must not fail the build job, which
-      # would also skip publish-euro-office-images. The failure still surfaces
-      # in publish-nextcloud-images, which cannot find the per-arch image.
-      - name: Push standalone image to nextcloud-releases (nextcloud-office)
-        if: steps.meta.outputs.nc_publish == 'true'
-        continue-on-error: true
-        env:
-          GHCR_USER:  ${{ secrets.NEXTCLOUD_RELEASES_USER }}
-          GHCR_TOKEN: ${{ secrets.NEXTCLOUD_RELEASES_TOKEN }}
-          IMAGE:      ${{ env.NEXTCLOUD_RELEASES_IMAGE }}
-          IMAGE_TAG:  ${{ steps.meta.outputs.ref_name }}-${{ matrix.arch }}
-          ARCHIVE:    ${{ runner.temp }}/nc-standalone.oci.tar
-        run: |
-          set -euo pipefail
-          if ! command -v skopeo >/dev/null; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq skopeo
-          fi
-          AUTH="$RUNNER_TEMP/nc-releases-auth.json"
-          printf '%s' "$GHCR_TOKEN" | skopeo login ghcr.io --authfile "$AUTH" -u "$GHCR_USER" --password-stdin
-          skopeo copy --retry-times 3 --dest-authfile "$AUTH" \
-            "oci-archive:$ARCHIVE" "docker://$IMAGE:$IMAGE_TAG"
-          rm -f "$ARCHIVE" "$AUTH"
-
-      # Handed to publish-nextcloud-download-server and
-      # publish-nextcloud-github-release (every tag) and
-      # publish-nextcloud-apt-dnf (stable vX.Y.Z tags only; that job
-      # carries its own gate).
-      - name: Upload packages as artifact (nextcloud-office)
-        if: matrix.brand.name == 'nextcloud-office' && startsWith(github.ref, 'refs/tags/')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: nc-packages-${{ matrix.arch }}
-          path: |
-            build/deploy/packages/*.deb
-            build/deploy/packages/*.rpm
-          if-no-files-found: error
-          retention-days: 1
-
       # Lets a release/v* PR or a manual dispatch be tried out before tagging;
       # on tags publish-euro-office-release attaches them to the release.
       - name: Upload packages as artifact (euro-office)
-        if: matrix.brand.name == 'euro-office' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release/') || startsWith(github.ref, 'refs/tags/'))
+        if: (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release/') || startsWith(github.ref, 'refs/tags/'))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages-${{ matrix.arch }}

@@ -118,6 +118,14 @@ Run a building instance from its own git worktree so builds don't share `node_mo
 
 Don't trust HTTP 200 — the editor shell can load while the document download fails. `browser_navigate` to a create-new URL (`…/example/editor?fileExt=docx|xlsx|pptx|pdf`; `?fileName=` expects an existing file and fails), `browser_wait_for` a few seconds, then `browser_snapshot`/`browser_take_screenshot` to confirm the toolbar and page render with no error dialog, plus `browser_console_messages` at level `error`. If it won't open, check `ds-example_out.log` (JWT) and `converter/out.log` (download 403) — usually a JWT secret mismatch.
 
+## Fork CI
+
+The Mayflower fork builds unbranded images in `ghcr.io/mayflower`. CI and
+release callers use `.github/workflows/build.yml`, which checks out public
+submodules per build job with `github.token`. Full builds cover amd64 on
+`mayflower-k8s-runners` and arm64 on `ubuntu-24.04-arm`; ordinary PRs build
+only the amd64 standalone image. Nextcloud branding and publishing are disabled.
+
 ## Commits
 
 - Commit messages must follow the Conventional Commits v1.0.0 specification — e.g. feat(chat): add voice message playback, fix(call): handle MCU disconnect gracefully.
