@@ -832,6 +832,7 @@ The dev setups (`eo.sh` and `docker-compose.yml`) raise the upload limits from 1
 | `MAX_FILE_SIZE` | `104857600` | `524288000` | example app upload limit and docservice temp file upload |
 | `FILECONVERTER_MAX_DOWNLOAD_BYTES` | `524288000` | default | largest file the converter downloads from storage |
 | `FILECONVERTER_INPUT_LIMIT_UNCOMPRESSED` | `500MB` | default | uncompressed size limit for OOXML files |
+| `FILECONVERTER_WORKERS` | CPU limit | default | converter worker processes; unset, the container's CPU limit, else one per CPU |
 
 ## Development Builds
 
