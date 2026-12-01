@@ -125,7 +125,9 @@ release callers use `.github/workflows/build.yml`, which checks out public
 submodules per build job with `github.token`. Full builds cover amd64 on
 `mayflower-k8s-runners` and arm64 on `ubuntu-24.04-arm`; ordinary PRs build
 only the amd64 standalone image. E2E and upgrade checks run on
-`mayflower-k8s-runners`. Nextcloud branding and publishing are disabled.
+`mayflower-k8s-runners`. Pushes to `main` publish `:nightly` and `:latest-dev`
+once both checks pass. Submodule pointers come from upstream, so the submodule
+bump workflows are disabled. Nextcloud branding and publishing are disabled.
 
 ## Commits
 

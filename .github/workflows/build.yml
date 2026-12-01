@@ -14,7 +14,7 @@ on:
         required: true
         type: boolean
       nightly:
-        description: 'Push the images as nightly-<arch> and latest-dev-<arch> (submodule bump PR only)'
+        description: 'Push the images as nightly-<arch> and latest-dev-<arch> (nightly build only)'
         required: false
         default: false
         type: boolean
@@ -81,8 +81,8 @@ jobs:
   # graph and never rebuilds a layer twice.
   #
   # Pushing per target:
-  #   docker   → pushed for the submodule bump PR (:nightly) and git tags (:latest)
-  #   develop  → pushed for the submodule bump PR only (:latest-dev)
+  #   docker   → pushed for the nightly build (:nightly) and git tags (:latest)
+  #   develop  → pushed for the nightly build only (:latest-dev)
   #   packages → never pushed; exported to local filesystem for release upload
   #              (attached to the GitHub Release)
   # ─────────────────────────────────────────────────────────────
@@ -204,7 +204,7 @@ jobs:
           echo "cache_ref=${REF_NAME}" >> $GITHUB_OUTPUT
           echo "cache_fallback=main"   >> $GITHUB_OUTPUT
 
-          # docker target: push for the submodule bump PR and git tags. Tags
+          # docker target: push for the nightly build and git tags. Tags
           # push <tag>-<arch>; publish-euro-office-images only moves :latest
           # for stable tags, publish-nightly-images moves :nightly once e2e
           # passed.
@@ -219,7 +219,7 @@ jobs:
             echo "images_push=false"                         >> $GITHUB_OUTPUT
           fi
 
-          # develop target: push for the submodule bump PR only
+          # develop target: push for the nightly build only
           if [[ "$IS_NIGHTLY" == "true" ]]; then
             echo "develop_push=true"  >> $GITHUB_OUTPUT
           else
@@ -229,7 +229,7 @@ jobs:
           # e2e image: builds that don't push the release tags push the amd64
           # standalone image under a throwaway tag that the e2e
           # job pulls: pr-<n> for pull requests (a cleanup workflow deletes it
-          # when the PR closes), <branch> for main and manual dispatches.
+          # when the PR closes), <branch> for manual dispatches on other branches.
           # Layer dedup keeps the transfer small. Other arches stay
           # cacheonly. The nightly build tests its pushed nightly-amd64.
           if [[ "$IS_TAG" != "true" && "$IS_NIGHTLY" != "true" \

@@ -12,6 +12,8 @@ on:
 
 jobs:
   update-submodules:
+    # Forks take submodule pointers from upstream.
+    if: github.repository == 'Euro-Office/DocumentServer'
     runs-on: self-hosted
     permissions:
       contents: write
