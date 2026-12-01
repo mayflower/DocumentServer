@@ -113,6 +113,7 @@ run_entrypoint() {
     EO_LIB="$case_dir/lib" \
     EO_CONF="$case_dir/conf" \
     DATA_DIR="$case_dir/data" \
+    CGROUP_ROOT="$case_dir/cgroup" \
     ENTRYPOINT_CONFIG_ONLY="$CONFIG_ONLY" \
     ENTRYPOINT_CONFIG_ONLY_OUTPUT="$case_dir/node-config.json" \
     JWT_ENABLED=false \
@@ -128,7 +129,8 @@ run_entrypoint() {
 
   assert_secrets "$case_dir" || { echo "$name: secret isolation assertion failed" >&2; return 1; }
   assert_config "$case_dir/conf/local.json" \
-    '.services.CoAuthoring.server.port == 8123 and .FileConverter.converter.maxprocesscount == 2' || return $?
+    ".services.CoAuthoring.server.port == 8123 and ${EXPECTED_CONVERTER:-.FileConverter.converter.maxprocesscount == 2}" \
+    || return $?
 
   if [[ $CONFIG_ONLY == true ]]; then
     jq -s '.[0] * .[1]' "$case_dir/conf/local.json" "$case_dir/node-config.json" \
@@ -650,3 +652,39 @@ done
 }
 
 echo 'standalone entrypoint Redis configuration: PASS'
+
+# FileConverter worker count: FILECONVERTER_WORKERS, else the cgroup CPU quota,
+# else the configured default stays.
+visible_cpus=$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc)
+# check_workers <name> <expected count or "default"> <cgroup file> <content> [env...]
+check_workers() {
+  local name=$1 expected=$2 file=$3 content=$4
+  shift 4
+  local cgroup="$TMP_DIR/$name/cgroup"
+  if [[ -n $file ]]; then
+    mkdir -p "$(dirname "$cgroup/$file")"
+    printf '%s\n' "$content" >"$cgroup/$file"
+    [[ $file != cpu/cpu.cfs_quota_us ]] || echo 100000 >"$cgroup/cpu/cpu.cfs_period_us"
+  fi
+  local assertion='.FileConverter.converter.maxprocesscount == 2'
+  if [[ $expected != default ]]; then
+    assertion="(.FileConverter.converter.maxprocesscount * $visible_cpus | ceil) == $expected"
+  fi
+  EXPECTED_CONVERTER="$assertion" run_entrypoint "$name" "$@" >/dev/null
+}
+check_workers workers_no_quota default '' ''
+check_workers workers_v2_unlimited default cpu.max 'max 100000'
+check_workers workers_v2_quota 1 cpu.max '100000 100000'
+check_workers workers_v2_fraction 1 cpu.max '50000 100000'
+check_workers workers_v1_unlimited default cpu/cpu.cfs_quota_us -1
+check_workers workers_v1_quota 1 cpu/cpu.cfs_quota_us 100000
+check_workers workers_quota_above_cpus "$visible_cpus" cpu.max "$(((visible_cpus + 4) * 100000)) 100000"
+check_workers workers_override 3 cpu.max '100000 100000' FILECONVERTER_WORKERS=3
+for invalid in bogus 0 08 -1 1.5; do
+  check_workers "workers_invalid_$invalid" 1 cpu.max '100000 100000' FILECONVERTER_WORKERS="$invalid"
+  grep -Fq 'FILECONVERTER_WORKERS must be a positive integer' "$TMP_DIR/workers_invalid_$invalid/output" || {
+    echo "workers_invalid_$invalid: missing warning" >&2
+    exit 1
+  }
+done
+echo 'standalone entrypoint converter workers: PASS'

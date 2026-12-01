@@ -385,28 +385,31 @@ fi
 # availableParallelism counts the CPUs the process may run on, not the
 # container's CPU quota, so a container limited to one CPU on an 80-core node
 # forks 80 converters and is OOM-killed at its memory limit before it is ready.
-# FILECONVERTER_WORKERS sets the count; unset, a CPU quota sets it; with
-# neither, the built-in default (one per CPU) applies.
+# FILECONVERTER_WORKERS sets the count; unset or invalid, a CPU quota sets
+# it; with neither, the built-in default (one per CPU) applies.
+CGROUP_ROOT="${CGROUP_ROOT:-/sys/fs/cgroup}"
 visible_cpus=$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc)
 quota_cpus=""
-if [ -r /sys/fs/cgroup/cpu.max ]; then
-  read -r cpu_quota cpu_period < /sys/fs/cgroup/cpu.max
+if [ -r "$CGROUP_ROOT/cpu.max" ]; then
+  read -r cpu_quota cpu_period < "$CGROUP_ROOT/cpu.max"
   [ "$cpu_quota" != "max" ] && quota_cpus=$(( (cpu_quota + cpu_period - 1) / cpu_period ))
-elif [ -r /sys/fs/cgroup/cpu/cpu.cfs_quota_us ] && [ -r /sys/fs/cgroup/cpu/cpu.cfs_period_us ]; then
-  cpu_quota=$(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us)
-  cpu_period=$(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us)
+elif [ -r "$CGROUP_ROOT/cpu/cpu.cfs_quota_us" ] && [ -r "$CGROUP_ROOT/cpu/cpu.cfs_period_us" ]; then
+  cpu_quota=$(cat "$CGROUP_ROOT/cpu/cpu.cfs_quota_us")
+  cpu_period=$(cat "$CGROUP_ROOT/cpu/cpu.cfs_period_us")
   [ "$cpu_quota" -gt 0 ] && quota_cpus=$(( (cpu_quota + cpu_period - 1) / cpu_period ))
 fi
 if [ -n "$quota_cpus" ] && [ "$quota_cpus" -gt "$visible_cpus" ]; then
   quota_cpus="$visible_cpus"
 fi
-converter_workers="${FILECONVERTER_WORKERS:-$quota_cpus}"
+converter_workers="${FILECONVERTER_WORKERS:-}"
 case "$converter_workers" in
   '') ;;
-  *[!0-9]*|0)
+  # A leading zero covers 0 itself and values jq would not read as a number.
+  0*|*[!0-9]*)
     >&2 echo "WARN: FILECONVERTER_WORKERS must be a positive integer, ignoring '$converter_workers'"
     converter_workers="" ;;
 esac
+converter_workers="${converter_workers:-$quota_cpus}"
 if [ -n "$converter_workers" ]; then
   # ceil(visible * (workers - 0.5) / visible) == workers, free of float rounding.
   jq_set '.FileConverter.converter.maxprocesscount = (($converterWorkers | tonumber) - 0.5) / ($visibleCpus | tonumber)'
