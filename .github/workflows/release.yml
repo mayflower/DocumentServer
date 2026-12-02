@@ -57,8 +57,8 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          is_latest=$(gh api --paginate "repos/$REPO/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")' \
-            | .github/scripts/is-latest.sh "$GITHUB_REF_NAME")
+          tags=$(gh api --paginate "repos/$REPO/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")')
+          is_latest=$(.github/scripts/is-latest.sh "$GITHUB_REF_NAME" <<< "$tags")
           echo "is_latest=$is_latest" | tee -a "$GITHUB_OUTPUT"
 
   # ─────────────────────────────────────────────────────────────
