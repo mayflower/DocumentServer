@@ -55,7 +55,7 @@ RUN apt-get update && \
         nginx sudo nginx-extras supervisor jq util-linux \
         netcat-openbsd xxd openssl tini && \
     apt-get install -yq \
-        adduser ca-certificates certbot coreutils curl libasound2t64 \
+        adduser ca-certificates coreutils curl libasound2t64 \
         libcairo2 libcurl4t64 libcurl3t64-gnutls libgtk-3-0t64 libstdc++6 \
         libxml2 libxss1 libxtst6 logrotate ttf-mscorefonts-installer xvfb \
         zlib1g && \
@@ -89,6 +89,12 @@ RUN apt-get update && \
 # holds both the .deb and the .rpm (~1.2 GB together), and a COPY commits them
 # to a layer of their own that a later `rm` cannot shrink (#76).
 #
+# The .deb Depends on certbot, which drags in python3-requests, -urllib3,
+# -cryptography and more. TLS terminates at the ingress here and nothing starts
+# cron, so Let's Encrypt is never used; an empty stand-in package satisfies the
+# dependency (documentserver-letsencrypt.sh then exits "certbot not found").
+# Drop the stub once the package lists certbot under Recommends.
+#
 # The package's Ubuntu dependencies come from the daily-cached layer above, so
 # this per-commit layer normally needs no apt mirror. apt-get update only runs
 # when that list falls behind document-server-package/deb/template/control.m4.
@@ -109,9 +115,13 @@ RUN --mount=type=bind,from=packages,target=/mnt/packages \
     echo "${COMPANY_NAME_LOW}-${PRODUCT_NAME_LOW} ds/db-pwd password eurooffice" | debconf-set-selections && \
     echo "${COMPANY_NAME_LOW}-${PRODUCT_NAME_LOW} ds/db-name string eurooffice" | debconf-set-selections && \
     DEB=/mnt/packages/${COMPANY_NAME_LOW}-${PRODUCT_NAME_LOW}_${PRODUCT_VERSION}-${BUILD_NUMBER}_${TARGETARCH}.deb && \
-    (DS_DOCKER_INSTALLATION=true apt-get install -yq "$DEB" || \
+    mkdir -p /tmp/certbot-stub/DEBIAN && \
+    printf 'Package: certbot\nVersion: 0~stub\nArchitecture: all\nMaintainer: none <none@localhost>\nDescription: empty stand-in, see Dockerfile\n' \
+        > /tmp/certbot-stub/DEBIAN/control && \
+    dpkg-deb -b /tmp/certbot-stub /tmp/certbot-stub.deb && \
+    (DS_DOCKER_INSTALLATION=true apt-get install -yq /tmp/certbot-stub.deb "$DEB" || \
      (echo "WARNING: .deb dependencies missing from the cached layer, see control.m4" >&2 && \
-      apt-get update && DS_DOCKER_INSTALLATION=true apt-get install -yq "$DEB")) && \
+      apt-get update && DS_DOCKER_INSTALLATION=true apt-get install -yq /tmp/certbot-stub.deb "$DEB")) && \
     (runuser -u rabbitmq -- rabbitmqctl shutdown || true) && \
     service postgresql stop && \
     rm -rf /var/lib/rabbitmq/mnesia /var/lib/apt/lists/* /tmp/*
